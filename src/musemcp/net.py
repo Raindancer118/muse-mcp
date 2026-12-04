@@ -5,7 +5,7 @@ import time
 import httpx
 
 BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
-TOOL_UA = "muse-mcp/0.1 (image search for a personal assistant)"
+TOOL_UA = "muse-mcp/0.2 (media search for a personal assistant)"
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
 
