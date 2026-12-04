@@ -12,7 +12,7 @@ from musemcp.sources.pinterest import Pinterest, PinterestError
 
 pytestmark = pytest.mark.live
 TOOLS = {"inspire", "free_images", "pinterest_boards", "pinterest_board", "pinterest_related", "view", "palette",
-         "free_alternatives", "save"}
+         "free_alternatives", "save", "music_inspire", "free_music", "sheet_music", "listen", "similar_free_music"}
 
 
 def call(name, **args):
@@ -20,6 +20,8 @@ def call(name, **args):
     assert not getattr(res, "is_error", False), res
     texts = [c.text for c in res.content if c.type == "text"]
     images = [c for c in res.content if c.type == "image"]
+    # streamable HTTP rejects server-sent events over 1 MiB, so every result must stay below it
+    assert sum(len(c.data) for c in images) + sum(len(t) for t in texts) < 950_000, f"{name} result too big"
     return "\n".join(texts), images
 
 
@@ -38,7 +40,7 @@ def test_each_free_source_delivers_licensed_hits(name):
         raise
     ok = [h for h in hits if allowed(h.license, "pd")]
     assert ok, f"{name}: no public-domain hit among {len(hits)}"
-    assert all(h.image_url.startswith("http") for h in ok)
+    assert all(h.media_url.startswith("http") for h in ok)
 
 
 def test_free_images_tool_returns_sheet_and_ids():
@@ -51,7 +53,7 @@ def test_pinterest_anonymous_search_and_board():
 
     async def go():
         hits = await p.search("brutalist architecture", 30)
-        assert len(hits) >= 20 and all("pinimg.com" in h.image_url for h in hits)
+        assert len(hits) >= 20 and all("pinimg.com" in h.media_url for h in hits)
         board = hits[0].extra["board"]
         if not board:
             pytest.skip("first pin has no board")
@@ -79,6 +81,7 @@ def test_view_palette_alternatives_and_save(tmp_path):
     assert len(ids) >= 2
 
     vtext, vimgs = call("view", ids=ids[:2], max_side=512)
+    call("view", ids=ids[:6], max_side=2048)  # big museum originals must still fit the result budget
     assert len(vimgs) == 2 and "CC0" in vtext
 
     ptext, pimgs = call("palette", ids=ids, colors=5)
@@ -109,3 +112,60 @@ def test_cloudflare_site_via_flaresolverr():
             pytest.skip(str(e))
         raise
     assert d["results"]
+
+
+# --- music -------------------------------------------------------------------------------------------------------
+from musemcp.sources import music, scores  # noqa: E402
+
+
+def _ids(text):
+    return [ln.split(" · ")[0] for ln in text.splitlines()[1:] if " · " in ln and not ln[0].isdigit()]
+
+
+@pytest.mark.parametrize("name,policy,kind,q", [
+    ("openverse", "pd", "music", "piano"), ("openverse", "pd", "sfx", "rain"), ("archive", "pd", "music", "piano"),
+    ("ccmixter", "commercial", "music", "piano"), ("fma", "pd", "music", "piano")])
+def test_each_music_source(name, policy, kind, q):
+    hits = asyncio.run(music.SOURCES[name](q=q, n=6, policy=policy, kind=kind))
+    assert [h for h in hits if allowed(h.license, policy)], f"{name}: nothing passes {policy}"
+
+
+@pytest.mark.parametrize("name,policy", [("imslp", "pd"), ("mutopia", "commercial")])
+def test_each_score_source(name, policy):
+    hits = asyncio.run(scores.SOURCES[name](q="nocturne", n=5, policy=policy))
+    assert [h for h in hits if allowed(h.license, policy)]
+
+
+def test_sheet_music_tool_has_preview_sheet():
+    text, images = call("sheet_music", query="chopin nocturne", limit=6, license="commercial")
+    assert "imslp" in text and "mutopia" in text and len(images) == 1
+
+
+def test_free_music_listen_similar_and_save(tmp_path):
+    text, _ = call("free_music", query="piano", limit=6, sources=["openverse"])
+    ids = _ids(text)
+    assert ids and all(i.startswith("a") for i in ids)
+    ltext, limgs = call("listen", target=ids[0], seconds=30)
+    assert "BPM" in ltext and len(limgs) == 1 and limgs[0].mime_type == "image/jpeg"
+
+    stext, simgs = call("similar_free_music", target=ids[0], query="piano", limit=3)
+    assert "best match first" in stext and len(simgs) == 1
+
+    mtext, _ = call("sheet_music", query="chopin nocturne", limit=3, license="commercial", sources=["mutopia"], sheet=False)
+    score_id = _ids(mtext)[0]
+    out, _ = call("save", ids=[ids[0], score_id], folder=str(tmp_path))
+    assert "Saved 2 item(s)" in out and ".mid" in out and ".pdf" in out
+    assert (tmp_path / "ATTRIBUTION.md").read_text().count("\n") == 2
+
+
+@pytest.mark.skipif(not os.environ.get("SEARXNG_API_KEY"), reason="SEARXNG_API_KEY not set")
+def test_music_inspire_and_listen_to_youtube():
+    text, _ = call("music_inspire", query="dark synthwave", limit=5)
+    ref = next(i for i in _ids(text) if i.startswith("m"))
+    ltext, limgs = call("listen", target=ref, seconds=30)
+    assert "BPM" in ltext and len(limgs) == 1
+
+
+def test_openverse_large_request_stays_within_anonymous_page_size():
+    assert asyncio.run(free.openverse("lighthouse", 60, "pd"))
+    assert asyncio.run(music.openverse(q="piano", n=30, policy="pd", kind="music")) is not None
