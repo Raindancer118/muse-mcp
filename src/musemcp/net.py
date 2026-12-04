@@ -1,4 +1,6 @@
 import asyncio
+import os
+import time
 
 import httpx
 
@@ -44,11 +46,66 @@ def client() -> httpx.AsyncClient:
     return c
 
 
-async def get_json(url: str, params: dict | None = None, headers: dict | None = None):
+# --- Cloudflare: solve the challenge once per host with a local FlareSolverr, then reuse cf_clearance ---------
+FLARESOLVERR_URL = os.environ.get("FLARESOLVERR_URL", "http://127.0.0.1:8191")
+CLEARANCE_TTL = 20 * 60  # cf_clearance usually lives 30 min; renew a bit earlier
+_clearance: dict[str, tuple[dict, float]] = {}
+
+
+def is_cf_challenge(r: httpx.Response) -> bool:
+    if r.status_code not in (403, 503):
+        return False
+    return r.headers.get("cf-mitigated") == "challenge" or "Just a moment" in r.text[:2000]
+
+
+def _remember_clearance(host: str, solution: dict) -> None:
+    cookie = "; ".join(f"{c['name']}={c['value']}" for c in solution.get("cookies") or [])
+    _clearance[host] = ({"User-Agent": solution["userAgent"], "Cookie": cookie}, time.monotonic() + CLEARANCE_TTL)
+
+
+def _cf_headers(host: str) -> dict:
+    entry = _clearance.get(host)
+    if not entry or entry[1] < time.monotonic():
+        return {}
+    return entry[0]
+
+
+async def _solve(url: str) -> bool:
+    host = httpx.URL(url).host
+    async with loop_local(f"cf:{host}", asyncio.Lock):
+        if _cf_headers(host):
+            return True  # another request solved it meanwhile
+        try:
+            r = await client().post(f"{FLARESOLVERR_URL}/v1", timeout=90,
+                                    json={"cmd": "request.get", "url": url, "maxTimeout": 60000})
+            data = r.json()
+        except (httpx.HTTPError, ValueError):
+            return False
+        if data.get("status") != "ok" or not data.get("solution", {}).get("cookies"):
+            return False
+        _remember_clearance(host, data["solution"])
+        return True
+
+
+async def _get(url: str, params: dict | None, headers: dict | None) -> httpx.Response:
+    h = {"User-Agent": TOOL_UA, **_host_headers(url), **(headers or {}), **_cf_headers(httpx.URL(url).host)}
     try:
-        r = await client().get(url, params=params, headers={"User-Agent": TOOL_UA, **_host_headers(url), **(headers or {})})
+        return await client().get(url, params=params, headers=h)
     except httpx.HTTPError as e:
         raise NetError(f"{type(e).__name__}: {e}") from e
+
+
+async def get_response(url: str, params: dict | None = None, headers: dict | None = None) -> httpx.Response:
+    r = await _get(url, params, headers)
+    if is_cf_challenge(r):
+        if not await _solve(str(r.request.url)):
+            raise NetError(f"Cloudflare challenge at {httpx.URL(url).host} and FlareSolverr unavailable")
+        r = await _get(url, params, headers)
+    return r
+
+
+async def get_json(url: str, params: dict | None = None, headers: dict | None = None):
+    r = await get_response(url, params, headers)
     if r.status_code != 200:
         raise NetError(f"HTTP {r.status_code} from {httpx.URL(url).host}")
     try:

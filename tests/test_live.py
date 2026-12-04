@@ -98,3 +98,14 @@ def test_view_palette_alternatives_and_save(tmp_path):
 def test_unknown_ids_are_reported():
     text, _ = call("view", ids=["f999999"])
     assert "Unknown id" in text
+
+
+def test_cloudflare_site_via_flaresolverr():
+    from musemcp import net
+    try:
+        d = asyncio.run(net.get_json("https://www.loc.gov/photos/", {"q": "harbor", "fo": "json", "c": 2}))
+    except net.NetError as e:
+        if "FlareSolverr unavailable" in str(e):
+            pytest.skip(str(e))
+        raise
+    assert d["results"]
