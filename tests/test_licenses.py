@@ -13,6 +13,10 @@ from musemcp.models import Hit
     ("https://creativecommons.org/licenses/by-nc-nd/4.0/", "by-nc-nd"),
     ("http://rightsstatements.org/vocab/InC/1.0/", "unknown"),
     ("http://rightsstatements.org/vocab/NoC-US/1.0/", "unknown"),
+    ("Creative Commons Attribution-ShareAlike 3.0", "by-sa"), ("Creative Commons Zero 1.0", "cc0"),
+    ("Creative Commons Attribution-NonCommercial-NoDerivs 4.0", "by-nc-nd"), ("Creative Commons Attribution 4.0", "by"),
+    ("Creative Commons Attribution-NoDerivatives 4.0", "by-nd"),
+    ("http://creativecommons.org/licenses/publicdomain/", "pd"),
     ("All rights reserved", "unknown"), (None, "unknown"), ("", "unknown"),
 ])
 def test_classify_codes(raw, code):
@@ -51,11 +55,11 @@ def test_unknown_policy_rejected():
 
 
 def test_attribution_text():
-    h = Hit(source="flickr", title="Scoglietto Lighthouse", image_url="https://x/i.jpg",
+    h = Hit(source="flickr", title="Scoglietto Lighthouse", media_url="https://x/i.jpg",
             page_url="https://flickr.com/p/1", creator="Salvatore Gerace", license=classify("CC BY 2.0"))
     t = attribution_text(h)
     assert '"Scoglietto Lighthouse"' in t and "Salvatore Gerace" in t and "CC BY 2.0" in t
     assert "https://flickr.com/p/1" in t and "creativecommons.org/licenses/by/2.0" in t
-    pd = Hit(source="met", title="X", image_url="u", license=classify("CC0"))
+    pd = Hit(source="met", title="X", media_url="u", license=classify("CC0"))
     assert "public domain" in attribution_text(pd).lower() or "CC0" in attribution_text(pd)
-    assert "unknown" in attribution_text(Hit(source="web", title="Y", image_url="u")).lower()
+    assert "unknown" in attribution_text(Hit(source="web", title="Y", media_url="u")).lower()

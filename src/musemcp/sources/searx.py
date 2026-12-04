@@ -25,20 +25,24 @@ def parse(results: list[dict]) -> list[Hit]:
         engine = r.get("engine") or "web"
         w, h = _res(r.get("resolution"))
         is_pin = engine == "pinterest" or "pinimg.com" in img
-        hits.append(Hit(source=engine, title=(r.get("title") or "").strip(), image_url=img,
+        hits.append(Hit(source=engine, title=(r.get("title") or "").strip(), media_url=img,
                         thumb_url=r.get("thumbnail_src") or None, page_url=r.get("url"), width=w, height=h,
                         kind="pinterest" if is_pin else "web"))
     return hits
 
 
-async def search_images(query: str, pages: int = 1, safesearch: int = 1) -> list[Hit]:
+async def search(query: str, category: str, pages: int = 1, safesearch: int = 1) -> list[dict]:
     key = os.environ.get("SEARXNG_API_KEY")
     if not key:
         raise NetError("SEARXNG_API_KEY missing (set via vault-mcp launch.js)")
     raw = []
     for page in range(1, pages + 1):
         d = await get_json(f"{SEARXNG_URL}/search", headers={"X-Api-Key": key},
-                           params={"q": query, "categories": "images", "format": "json", "pageno": page,
+                           params={"q": query, "categories": category, "format": "json", "pageno": page,
                                    "safesearch": safesearch})
         raw += d.get("results", [])
-    return parse(raw)
+    return raw
+
+
+async def search_images(query: str, pages: int = 1, safesearch: int = 1) -> list[Hit]:
+    return parse(await search(query, "images", pages, safesearch))

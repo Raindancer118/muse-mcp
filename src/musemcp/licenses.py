@@ -70,8 +70,16 @@ def _label(code: str, version: str | None) -> str:
     return "unknown"
 
 
+_LONG_FORM = [("creative commons zero", "cc0"), ("creative commons ", "cc "), ("attribution", "by"),
+              ("noncommercial", "nc"), ("non-commercial", "nc"), ("sharealike", "sa"), ("share-alike", "sa"),
+              ("noderivatives", "nd"), ("noderivs", "nd")]
+
+
 def classify(raw: str | None, url: str | None = None, label: str | None = None) -> License:
     s = (raw or "").strip().lower()
+    if s.startswith("creative commons"):
+        for long, short in _LONG_FORM:
+            s = s.replace(long, short)
     version = None
     if m := re.search(r"(\d+\.\d+)", s):
         version = m.group(1)
@@ -81,6 +89,8 @@ def classify(raw: str | None, url: str | None = None, label: str | None = None) 
         pass  # NoC-US/-NC/-CR/-OKLR all carry territorial or contractual limits: not free for us
     elif "publicdomain/zero" in s or re.fullmatch(r"cc[- ]?0( \d\.\d)?|cc[- ]?zero", s):
         code = "cc0"
+    elif "licenses/publicdomain" in s:  # retired CC public domain dedication, still common on archive.org
+        code = "pd"
     elif "publicdomain/mark" in s or re.fullmatch(r"pdm( \d\.\d)?", s):
         code = "pdm"
     elif m := re.search(r"licenses/([a-z-]+)/", s):

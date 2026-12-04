@@ -9,11 +9,13 @@ import os
 import re
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from ..licenses import classify, allowed, License
+from ..licenses import classify, License
 from ..models import Hit
 from ..net import get_json, NetError
+from .fanout import fan_out, interleave  # noqa: F401 (interleave re-exported)
 
 CC0 = classify("CC0")
+OPENVERSE_MAX_PAGE = 20  # anonymous clients get HTTP 401 above this
 
 
 def _strip_html(s: str | None) -> str:
@@ -52,7 +54,7 @@ def parse_openverse(d: dict) -> list[Hit]:
     for x in d.get("results", []):
         lic = classify(f"{x.get('license')} {x.get('license_version') or ''}".strip(), url=x.get("license_url"))
         hits.append(Hit(source=f"openverse/{x.get('source')}", kind="free", title=x.get("title") or "Untitled",
-                        image_url=x["url"], thumb_url=x.get("thumbnail"), page_url=x.get("foreign_landing_url"),
+                        media_url=x["url"], thumb_url=x.get("thumbnail"), page_url=x.get("foreign_landing_url"),
                         width=x.get("width"), height=x.get("height"), creator=x.get("creator"), license=lic))
     return hits
 
@@ -70,7 +72,7 @@ def parse_commons(d: dict) -> list[Hit]:
         lic = classify(val("LicenseShortName"), url=val("LicenseUrl"))
         if lic.code == "unknown" and str(val("Copyrighted")).lower() == "false":
             lic = classify("Public domain")
-        hits.append(Hit(source="wikimedia-commons", kind="free", title=title, image_url=_drop_tracking(ii["url"]),
+        hits.append(Hit(source="wikimedia-commons", kind="free", title=title, media_url=_drop_tracking(ii["url"]),
                         thumb_url=_drop_tracking(ii.get("thumburl")), page_url=ii.get("descriptionurl"),
                         width=ii.get("width"), height=ii.get("height"), creator=_creator(val("Artist")), license=lic,
                         extra={"description": _strip_html(val("ImageDescription"))[:300]}))
@@ -83,7 +85,7 @@ def parse_met_object(d: dict) -> Hit | None:
     title = d.get("title") or "Untitled"
     if d.get("objectDate"):
         title += f" ({d['objectDate']})"
-    return Hit(source="met-museum", kind="free", title=title, image_url=d["primaryImage"],
+    return Hit(source="met-museum", kind="free", title=title, media_url=d["primaryImage"],
                thumb_url=d.get("primaryImageSmall"), page_url=d.get("objectURL"),
                creator=d.get("artistDisplayName") or None, license=CC0)
 
@@ -99,7 +101,7 @@ def parse_aic(d: dict) -> list[Hit]:
         if x.get("date_display"):
             title += f" ({x['date_display']})"
         hits.append(Hit(source="art-institute-chicago", kind="free", title=title,
-                        image_url=f"{iiif}/{x['image_id']}/full/1686,/0/default.jpg",
+                        media_url=f"{iiif}/{x['image_id']}/full/1686,/0/default.jpg",
                         thumb_url=f"{iiif}/{x['image_id']}/full/400,/0/default.jpg",
                         page_url=f"https://www.artic.edu/artworks/{x['id']}", width=t.get("width"),
                         height=t.get("height"), creator=_creator(x.get("artist_display")), license=CC0))
@@ -116,7 +118,7 @@ def parse_cleveland(d: dict) -> list[Hit]:
         if x.get("creation_date"):
             title += f" ({x['creation_date']})"
         cr = [c.get("description") for c in x.get("creators") or [] if c.get("description")]
-        hits.append(Hit(source="cleveland-museum", kind="free", title=title, image_url=web["url"],
+        hits.append(Hit(source="cleveland-museum", kind="free", title=title, media_url=web["url"],
                         page_url=x.get("url"), width=_int(web.get("width")), height=_int(web.get("height")),
                         creator=_creator(cr[0]) if cr else None, license=CC0))
     return hits
@@ -137,7 +139,7 @@ def parse_nasa(d: dict) -> list[Hit]:
         base = re.sub(r"~\w+\.jpg$", "", thumb)
         creator = data.get("secondary_creator") or data.get("photographer") or data.get("center")
         hits.append(Hit(source="nasa", kind="free", title=data.get("title") or data["nasa_id"],
-                        image_url=f"{base}~large.jpg", thumb_url=thumb,
+                        media_url=f"{base}~large.jpg", thumb_url=thumb,
                         page_url=f"https://images.nasa.gov/details/{data['nasa_id']}", creator=creator,
                         license=NASA_LICENSE, extra={"original": f"{base}~orig.jpg",
                                                      "note": "Check credits: third-party material in NASA's library "
@@ -153,7 +155,7 @@ def parse_europeana(d: dict) -> list[Hit]:
             continue
         guid = x.get("guid") or ""
         hits.append(Hit(source=f"europeana/{_first(x.get('dataProvider')) or '?'}", kind="free",
-                        title=_first(x.get("title")) or "Untitled", image_url=img,
+                        title=_first(x.get("title")) or "Untitled", media_url=img,
                         thumb_url=_first(x.get("edmPreview")), page_url=guid.split("?")[0] or None,
                         creator=_first(x.get("dcCreator")), license=classify(_first(x.get("rights")))))
     return hits
@@ -171,7 +173,7 @@ def parse_smithsonian(d: dict) -> list[Hit]:
         m = media[0]
         names = (c.get("freetext") or {}).get("name") or []
         hits.append(Hit(source="smithsonian", kind="free", title=row.get("title") or "Untitled",
-                        image_url=f"{m['content']}&max=1600", thumb_url=f"{m['content']}&max=400",
+                        media_url=f"{m['content']}&max=1600", thumb_url=f"{m['content']}&max=400",
                         page_url=dnr.get("record_link"), width=m.get("width"), height=m.get("height"),
                         creator=names[0].get("content") if names else None, license=CC0))
     return hits
@@ -187,7 +189,7 @@ def parse_wellcome(d: dict) -> list[Hit]:
         base = loc["url"].removesuffix("/info.json")
         agents = [c.get("agent", {}).get("label") for c in w.get("contributors") or []]
         hits.append(Hit(source="wellcome-collection", kind="free", title=w.get("title") or "Untitled",
-                        image_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
+                        media_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
                         page_url=f"https://wellcomecollection.org/works/{w['id']}",
                         creator=next((a for a in agents if a), None),
                         license=classify((loc.get("license") or {}).get("id"))))
@@ -209,14 +211,14 @@ def parse_rijks(obj: dict, visual: dict, digital: dict) -> Hit | None:
                    if "creativecommons.org" in (c.get("id") or "") or "rightsstatements.org" in (c.get("id") or "")),
                   None)
     return Hit(source="rijksmuseum", kind="free", title=(en or (names[0] if names else {})).get("content", "Untitled"),
-               image_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
+               media_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
                page_url=obj.get("id"), license=classify(rights))
 
 
 # --- fetchers --------------------------------------------------------------------------------------------------
 
 async def openverse(q: str, n: int, policy: str) -> list[Hit]:
-    params = {"q": q, "page_size": min(n, 50)}
+    params = {"q": q, "page_size": min(n, OPENVERSE_MAX_PAGE)}
     if policy == "pd":
         params["license"] = "cc0,pdm"
     elif policy == "commercial":
@@ -317,32 +319,6 @@ def default_sources() -> list[str]:
     return [n for n in SOURCES if n != "smithsonian" or os.environ.get("SMITHSONIAN_API_KEY")]
 
 
-def interleave(groups: list[list[Hit]]) -> list[Hit]:
-    out, seen, i = [], set(), 0
-    while any(i < len(g) for g in groups):
-        for g in groups:
-            if i < len(g) and g[i].image_url not in seen:
-                seen.add(g[i].image_url)
-                out.append(g[i])
-        i += 1
-    return out
-
-
 async def search_all(q: str, limit: int, policy: str, sources: list[str] | None = None,
                      timeout: float = 25) -> tuple[list[Hit], list[str]]:
-    names = sources or default_sources()
-    unknown = [s for s in names if s not in SOURCES]
-    if unknown:
-        raise ValueError(f"unknown sources {unknown}, available: {list(SOURCES)}")
-    per = max(4, -(-limit * 2 // len(names)))
-
-    async def run(name):
-        try:
-            hits = await asyncio.wait_for(SOURCES[name](q, per, policy), timeout)
-            return [h for h in hits if allowed(h.license, policy)], None
-        except (NetError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
-            return [], f"{name}: {type(e).__name__} {e}".strip()
-
-    results = await asyncio.gather(*(run(n) for n in names))
-    notes = [err for _, err in results if err]
-    return interleave([hits for hits, _ in results])[:limit], notes
+    return await fan_out(SOURCES, sources or default_sources(), limit, policy, timeout, q=q, policy=policy)

@@ -3,7 +3,7 @@ from threading import Lock
 
 from .models import Hit
 
-_PREFIX = {"web": "w", "pinterest": "p", "free": "f"}
+_PREFIX = {"web": "w", "pinterest": "p", "free": "f", "music-ref": "m", "audio": "a", "score": "s"}
 
 
 class Store:
@@ -19,7 +19,7 @@ class Store:
 
     def add(self, hit: Hit) -> str:
         with self._lock:
-            if (known := self._by_url.get(hit.image_url)) and known in self._hits:
+            if (known := self._by_url.get(hit.media_url)) and known in self._hits:
                 hit.id = known
                 self._hits[known] = hit  # newest metadata wins
                 self._hits.move_to_end(known)
@@ -27,10 +27,10 @@ class Store:
             self._n += 1
             hit.id = f"{_PREFIX.get(hit.kind, 'x')}{self._n}"
             self._hits[hit.id] = hit
-            self._by_url[hit.image_url] = hit.id
+            self._by_url[hit.media_url] = hit.id
             while len(self._hits) > self.cap:
                 old_id, old = self._hits.popitem(last=False)
-                self._by_url.pop(old.image_url, None)
+                self._by_url.pop(old.media_url, None)
             return hit.id
 
     def get(self, hid: str) -> Hit | None:

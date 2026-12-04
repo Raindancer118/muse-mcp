@@ -114,18 +114,47 @@ async def get_json(url: str, params: dict | None = None, headers: dict | None = 
         raise NetError(f"no JSON from {httpx.URL(url).host}") from e
 
 
-async def fetch_image(url: str, referer: str | None = None, timeout: float = 20) -> bytes:
+_MEDIA_TYPES = {"image": ("image/",), "audio": ("audio/", "application/ogg", "video/ogg"), "pdf": ("application/pdf",)}
+_ACCEPT = {"image": "image/avif,image/webp,image/*,*/*;q=0.8", "audio": "audio/*,*/*;q=0.8",
+           "pdf": "application/pdf,*/*;q=0.8"}
+_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/tiff": "tif",
+        "audio/mpeg": "mp3", "audio/ogg": "ogg", "application/ogg": "ogg", "audio/flac": "flac", "audio/x-flac": "flac",
+        "audio/wav": "wav", "audio/x-wav": "wav", "audio/mp4": "m4a", "application/pdf": "pdf"}
+_KNOWN_EXT = set(_EXT.values()) | {"jpeg", "oga", "opus", "aiff", "mid", "midi", "ly", "xml", "mxl"}
+
+
+def media_ok(content_type: str, kind: str) -> bool:
+    ctype = content_type.split(";")[0].strip().lower()
+    return not ctype or ctype.startswith(_MEDIA_TYPES[kind] + ("application/octet-stream", "binary/"))
+
+
+def extension_for(url: str, content_type: str) -> str:
+    suffix = httpx.URL(url).path.rsplit("/", 1)[-1].rpartition(".")[2].lower()
+    if suffix in _KNOWN_EXT:
+        return suffix
+    return _EXT.get(content_type.split(";")[0].strip().lower(), "bin")
+
+
+async def fetch_media(url: str, kind: str = "image", referer: str | None = None, timeout: float = 20,
+                      max_bytes: int = MAX_IMAGE_BYTES, any_type: bool = False) -> tuple[bytes, str]:
+    """Download an image/audio file/PDF, checking type (unless any_type) and size. Returns (data, content_type)."""
     try:
-        return await _fetch_image(url, referer, timeout)
+        return await _fetch(url, kind, referer, timeout, max_bytes, any_type)
     except NetError as e:
         if "429" not in str(e):
             raise
         await asyncio.sleep(2)
-        return await _fetch_image(url, referer, timeout)
+        return await _fetch(url, kind, referer, timeout, max_bytes, any_type)
 
 
-async def _fetch_image(url: str, referer: str | None, timeout: float) -> bytes:
-    headers = {"User-Agent": BROWSER_UA, "Accept": "image/avif,image/webp,image/*,*/*;q=0.8", **_host_headers(url)}
+async def fetch_image(url: str, referer: str | None = None, timeout: float = 20) -> bytes:
+    return (await fetch_media(url, "image", referer, timeout))[0]
+
+
+async def _fetch(url: str, kind: str, referer: str | None, timeout: float, max_bytes: int,
+                 any_type: bool = False) -> tuple[bytes, str]:
+    host = httpx.URL(url).host
+    headers = {"User-Agent": BROWSER_UA, "Accept": _ACCEPT[kind], **_host_headers(url), **_cf_headers(host)}
     if referer:
         headers["Referer"] = referer
     try:
@@ -133,15 +162,15 @@ async def _fetch_image(url: str, referer: str | None, timeout: float) -> bytes:
             if r.status_code != 200:
                 raise NetError(f"HTTP {r.status_code}")
             ctype = r.headers.get("content-type", "")
-            if ctype and not ctype.startswith(("image/", "application/octet-stream", "binary/")):
-                raise NetError(f"not an image ({ctype.split(';')[0]})")
-            if int(r.headers.get("content-length") or 0) > MAX_IMAGE_BYTES:
-                raise NetError("image too large")
+            if not any_type and not media_ok(ctype, kind):
+                raise NetError(f"not {kind} ({ctype.split(';')[0]})")
+            if int(r.headers.get("content-length") or 0) > max_bytes:
+                raise NetError(f"{kind} too large")
             buf = bytearray()
             async for chunk in r.aiter_bytes():
                 buf += chunk
-                if len(buf) > MAX_IMAGE_BYTES:
-                    raise NetError("image too large")
-            return bytes(buf)
+                if len(buf) > max_bytes:
+                    raise NetError(f"{kind} too large")
+            return bytes(buf), ctype
     except httpx.HTTPError as e:
         raise NetError(f"{type(e).__name__}") from e

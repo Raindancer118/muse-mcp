@@ -73,7 +73,7 @@ def parse_pins(items: list[dict]) -> list[Hit]:
         else:  # encrypted id (anonymous session): its pin page redirects to /ideas/
             page = p.get("link") or (BASE + board if board else orig["url"])
         hits.append(Hit(
-            source="pinterest", kind="pinterest", title=_title(p), image_url=orig["url"], thumb_url=thumb["url"],
+            source="pinterest", kind="pinterest", title=_title(p), media_url=orig["url"], thumb_url=thumb["url"],
             page_url=page, width=orig.get("width"), height=orig.get("height"),
             creator=(p.get("pinner") or {}).get("username"),
             extra={"pin_id": p["id"], "board": board, "link": p.get("link"),

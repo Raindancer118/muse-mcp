@@ -32,7 +32,7 @@ def test_pinterest_pins():
     assert len(hits) == 1
     h = hits[0]
     assert h.kind == "pinterest" and h.title == "an photo of bookshelves in a library"
-    assert h.image_url.endswith("originals/92/a.jpg") and h.thumb_url.endswith("236x/92/a.jpg")
+    assert h.media_url.endswith("originals/92/a.jpg") and h.thumb_url.endswith("236x/92/a.jpg")
     assert (h.width, h.height) == (623, 770)
     # encrypted ids (anonymous sessions) have no working pin page, so link the board instead
     assert h.page_url == "https://www.pinterest.com/marieltrotta/interiores/"
@@ -46,7 +46,7 @@ def test_pinterest_page_url_prefers_real_pin_then_source_link():
     linked = pinterest.parse_pins([{**PIN, "link": "https://example.com/post"}])[0]
     assert linked.page_url == "https://example.com/post"
     bare = pinterest.parse_pins([{**PIN, "board": None}])[0]
-    assert bare.page_url == bare.image_url
+    assert bare.page_url == bare.media_url
 
 
 def test_pinterest_board_ref():
@@ -87,7 +87,7 @@ def test_commons_strips_html_and_tracking():
                         "ImageDescription": {"value": "<p>Ein <b>Leuchtturm</b></p>"}}}]}}}})
     h = hits[0]
     assert h.title == "Leuchtturm" and h.creator == "Gordon" and h.license.code == "by-sa"
-    assert "utm_" not in h.image_url and "utm_" not in h.thumb_url
+    assert "utm_" not in h.media_url and "utm_" not in h.thumb_url
 
 
 def test_met_object():
@@ -108,7 +108,7 @@ def test_aic():
         {"id": 2, "title": "no image", "image_id": None, "is_public_domain": True}]})
     assert len(hits) == 1
     h = hits[0]
-    assert h.image_url == "https://www.artic.edu/iiif/2/0558/full/1686,/0/default.jpg"
+    assert h.media_url == "https://www.artic.edu/iiif/2/0558/full/1686,/0/default.jpg"
     assert h.thumb_url == "https://www.artic.edu/iiif/2/0558/full/400,/0/default.jpg"
     assert h.page_url == "https://www.artic.edu/artworks/66144" and h.creator == "Sorolla"
 
@@ -128,7 +128,7 @@ def test_nasa():
         "data": [{"title": "Saturn A-Ring", "nasa_id": "PIA01988", "center": "JPL", "secondary_creator": "NASA/JPL"}],
         "links": [{"href": "https://images-assets.nasa.gov/image/PIA01988/PIA01988~small.jpg", "rel": "preview"}]}]}})
     h = hits[0]
-    assert h.image_url == "https://images-assets.nasa.gov/image/PIA01988/PIA01988~large.jpg"
+    assert h.media_url == "https://images-assets.nasa.gov/image/PIA01988/PIA01988~large.jpg"
     assert h.extra["original"].endswith("~orig.jpg")
     assert h.thumb_url.endswith("~small.jpg") and h.license.public_domain
     assert h.page_url == "https://images.nasa.gov/details/PIA01988" and h.creator == "NASA/JPL"
@@ -158,7 +158,7 @@ def test_smithsonian():
     assert len(hits) == 1
     h = hits[0]
     assert h.license.code == "cc0" and h.creator == "Winslow Homer"
-    assert h.image_url.endswith("id=S1&max=1600") and h.thumb_url.endswith("id=S1&max=400")
+    assert h.media_url.endswith("id=S1&max=1600") and h.thumb_url.endswith("id=S1&max=400")
 
 
 def test_aic_gets_identifying_header():
@@ -187,7 +187,7 @@ def test_wellcome():
                     "url": "https://iiif.wellcomecollection.org/image/V1/info.json", "license": {"id": "inc"}}]}]}]})
     assert len(hits) == 2
     h = hits[0]
-    assert h.image_url == "https://iiif.wellcomecollection.org/image/V0039820/full/1600,/0/default.jpg"
+    assert h.media_url == "https://iiif.wellcomecollection.org/image/V0039820/full/1600,/0/default.jpg"
     assert h.thumb_url.endswith("/full/400,/0/default.jpg") and h.license.code == "pdm"
     assert h.page_url == "https://wellcomecollection.org/works/etsgswkc" and h.creator == "Waugh, George"
     assert not hits[1].license.free  # the gate drops it later
@@ -204,7 +204,7 @@ RIJKS_DIG = {"access_point": [{"id": "https://iiif.micr.io/QkOGy/full/max/0/defa
 def test_rijksmuseum():
     h = free.parse_rijks(RIJKS_OBJ, RIJKS_VI, RIJKS_DIG)
     assert h.title == "The Milkmaid" and h.license.code == "pdm"
-    assert h.image_url == "https://iiif.micr.io/QkOGy/full/1600,/0/default.jpg"
+    assert h.media_url == "https://iiif.micr.io/QkOGy/full/1600,/0/default.jpg"
     assert h.thumb_url == "https://iiif.micr.io/QkOGy/full/400,/0/default.jpg"
     assert h.page_url == "https://id.rijksmuseum.nl/200108369" and h.source == "rijksmuseum"
     assert free.parse_rijks(RIJKS_OBJ, {"subject_to": []}, RIJKS_DIG).license.code == "unknown"
