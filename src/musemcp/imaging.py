@@ -4,6 +4,8 @@ import math
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 120_000_000  # museum scans are big, but not decompression-bomb big
+# Streamable HTTP caps one server-sent event at 1 MiB; base64 adds a third, text needs room too.
+RESULT_BUDGET = 650_000
 
 
 def load(data: bytes) -> Image.Image:
@@ -61,9 +63,7 @@ def contact_sheet(items: list[tuple[str, Image.Image | None]], cell: int = 220, 
         box = draw.textbbox((x + 4, y + 4), label, font=font)
         draw.rectangle([box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2], fill=(0, 0, 0))
         draw.text((x + 4, y + 4), label, fill=(255, 255, 255), font=font)
-    out = io.BytesIO()
-    sheet.save(out, "JPEG", quality=82, optimize=True)
-    return out.getvalue()
+    return encode_within_budget([sheet], RESULT_BUDGET, max_side=max(sheet.size))[0]
 
 
 def palette(images: list[Image.Image], k: int = 6) -> list[tuple[str, float]]:
@@ -137,3 +137,16 @@ def fit(im: Image.Image, max_side: int, quality: int = 85) -> bytes:
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality, optimize=True)
     return out.getvalue()
+
+
+def encode_within_budget(ims: list[Image.Image], budget: int = RESULT_BUDGET, max_side: int = 1600) -> list[bytes]:
+    """JPEG-encode all images so that together they stay under `budget` bytes, shrinking step by step."""
+    side, quality = max_side, 85
+    while True:
+        out = [fit(im, side, quality) for im in ims]
+        if sum(len(b) for b in out) <= budget or side <= 200:
+            return out
+        if quality > 65:
+            quality -= 10
+        else:
+            side = int(side * 0.8)

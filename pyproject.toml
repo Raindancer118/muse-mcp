@@ -3,7 +3,13 @@ name = "muse-mcp"
 version = "0.1.0"
 description = "Inspiration search (web images, Pinterest) and license-checked public-domain/open images for Claude, with contact sheets, palettes and attribution."
 requires-python = ">=3.11"
-dependencies = ["mcp>=2.0", "httpx>=0.27", "pillow>=11.0"]
+dependencies = [
+    "mcp>=2.0",
+    "httpx>=0.27",
+    "pillow>=11.0",
+    "librosa>=0.11.0",
+    "numpy>=2.4.6",
+]
 
 [project.optional-dependencies]
 login = ["playwright>=1.50"]
