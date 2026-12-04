@@ -177,6 +177,42 @@ def parse_smithsonian(d: dict) -> list[Hit]:
     return hits
 
 
+def parse_wellcome(d: dict) -> list[Hit]:
+    hits = []
+    for w in d.get("results", []):
+        loc = next((l for it in w.get("items") or [] for l in it.get("locations") or []
+                    if (l.get("locationType") or {}).get("id") == "iiif-image" and l.get("url")), None)
+        if not loc:
+            continue
+        base = loc["url"].removesuffix("/info.json")
+        agents = [c.get("agent", {}).get("label") for c in w.get("contributors") or []]
+        hits.append(Hit(source="wellcome-collection", kind="free", title=w.get("title") or "Untitled",
+                        image_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
+                        page_url=f"https://wellcomecollection.org/works/{w['id']}",
+                        creator=next((a for a in agents if a), None),
+                        license=classify((loc.get("license") or {}).get("id"))))
+    return hits
+
+
+_AAT_ENGLISH = "300388277"
+
+
+def parse_rijks(obj: dict, visual: dict, digital: dict) -> Hit | None:
+    """Linked Art chain: object -> shows (VisualItem, carries the image rights) -> digitally_shown_by -> IIIF URL."""
+    access = next((a.get("id") for a in digital.get("access_point") or [] if a.get("id")), None)
+    if not access:
+        return None
+    base = re.sub(r"/full/[^/]+/0/default\.\w+$", "", access)
+    names = [n for n in obj.get("identified_by") or [] if n.get("type") == "Name" and n.get("content")]
+    en = next((n for n in names if any(_AAT_ENGLISH in (l.get("id") or "") for l in n.get("language") or [])), None)
+    rights = next((c.get("id") for r in visual.get("subject_to") or [] for c in r.get("classified_as") or []
+                   if "creativecommons.org" in (c.get("id") or "") or "rightsstatements.org" in (c.get("id") or "")),
+                  None)
+    return Hit(source="rijksmuseum", kind="free", title=(en or (names[0] if names else {})).get("content", "Untitled"),
+               image_url=f"{base}/full/1600,/0/default.jpg", thumb_url=f"{base}/full/400,/0/default.jpg",
+               page_url=obj.get("id"), license=classify(rights))
+
+
 # --- fetchers --------------------------------------------------------------------------------------------------
 
 async def openverse(q: str, n: int, policy: str) -> list[Hit]:
@@ -242,8 +278,38 @@ async def smithsonian(q: str, n: int, policy: str) -> list[Hit]:
         "api_key": os.environ.get("SMITHSONIAN_API_KEY", "DEMO_KEY")}))
 
 
+async def wellcome(q: str, n: int, policy: str) -> list[Hit]:
+    # workType k = Pictures; license filter server-side, parse re-checks it
+    return parse_wellcome(await get_json("https://api.wellcomecollection.org/catalogue/v2/works", {
+        "query": q, "workType": "k", "items.locations.license": "cc0,pdm", "pageSize": min(n, 50),
+        "include": "items,contributors"}))
+
+
+async def rijksmuseum(q: str, n: int, policy: str) -> list[Hit]:
+    ld = {"Accept": "application/ld+json"}
+
+    async def facet(name):
+        d = await get_json("https://data.rijksmuseum.nl/search/collection", {name: q, "imageAvailable": "true"}, ld)
+        return [i["id"] for i in d.get("orderedItems") or [] if i.get("id")]
+
+    # faceted search only (no full text): titles are mostly Dutch, so creator + title merged
+    by_creator, by_title = await asyncio.gather(facet("creator"), facet("title"))
+    ids = list(dict.fromkeys(by_creator + by_title))[:min(n, 8)]
+
+    async def one(oid):
+        try:
+            obj = await get_json(oid, headers=ld)
+            vi = await get_json(obj["shows"][0]["id"], headers=ld)
+            dig = await get_json(vi["digitally_shown_by"][0]["id"], headers=ld)
+            return parse_rijks(obj, vi, dig)
+        except (NetError, KeyError, IndexError, TypeError):
+            return None
+    return [h for h in await asyncio.gather(*(one(i) for i in ids)) if h]
+
+
 SOURCES = {"openverse": openverse, "commons": commons, "met": met, "aic": aic, "cleveland": cleveland,
-           "nasa": nasa, "europeana": europeana, "smithsonian": smithsonian}
+           "nasa": nasa, "europeana": europeana, "smithsonian": smithsonian, "wellcome": wellcome,
+           "rijksmuseum": rijksmuseum}
 
 
 def default_sources() -> list[str]:

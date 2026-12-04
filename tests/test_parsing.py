@@ -174,3 +174,38 @@ def test_smithsonian_only_default_with_own_key(monkeypatch):
     assert "smithsonian" not in free.default_sources() and "openverse" in free.default_sources()
     monkeypatch.setenv("SMITHSONIAN_API_KEY", "k")
     assert "smithsonian" in free.default_sources()
+
+
+def test_wellcome():
+    hits = free.parse_wellcome({"results": [
+        {"id": "etsgswkc", "title": "Lighthouses, docks, diving apparatus.", "contributors": [{"agent": {"label": "Waugh, George"}}],
+         "items": [{"locations": [{"locationType": {"id": "closed-stores"}}]},
+                   {"locations": [{"locationType": {"id": "iiif-image"},
+                                   "url": "https://iiif.wellcomecollection.org/image/V0039820/info.json",
+                                   "license": {"id": "pdm"}}]}]},
+        {"id": "x", "title": "in copyright", "items": [{"locations": [{"locationType": {"id": "iiif-image"},
+                    "url": "https://iiif.wellcomecollection.org/image/V1/info.json", "license": {"id": "inc"}}]}]}]})
+    assert len(hits) == 2
+    h = hits[0]
+    assert h.image_url == "https://iiif.wellcomecollection.org/image/V0039820/full/1600,/0/default.jpg"
+    assert h.thumb_url.endswith("/full/400,/0/default.jpg") and h.license.code == "pdm"
+    assert h.page_url == "https://wellcomecollection.org/works/etsgswkc" and h.creator == "Waugh, George"
+    assert not hits[1].license.free  # the gate drops it later
+
+
+RIJKS_OBJ = {"id": "https://id.rijksmuseum.nl/200108369", "identified_by": [
+    {"type": "Name", "content": "Het melkmeisje", "language": [{"id": "http://vocab.getty.edu/aat/300388256"}]},
+    {"type": "Name", "content": "The Milkmaid", "language": [{"id": "http://vocab.getty.edu/aat/300388277"}]},
+    {"type": "Identifier", "content": "SK-A-2344"}]}
+RIJKS_VI = {"subject_to": [{"classified_as": [{"id": "https://creativecommons.org/publicdomain/mark/1.0/"}]}]}
+RIJKS_DIG = {"access_point": [{"id": "https://iiif.micr.io/QkOGy/full/max/0/default.jpg"}]}
+
+
+def test_rijksmuseum():
+    h = free.parse_rijks(RIJKS_OBJ, RIJKS_VI, RIJKS_DIG)
+    assert h.title == "The Milkmaid" and h.license.code == "pdm"
+    assert h.image_url == "https://iiif.micr.io/QkOGy/full/1600,/0/default.jpg"
+    assert h.thumb_url == "https://iiif.micr.io/QkOGy/full/400,/0/default.jpg"
+    assert h.page_url == "https://id.rijksmuseum.nl/200108369" and h.source == "rijksmuseum"
+    assert free.parse_rijks(RIJKS_OBJ, {"subject_to": []}, RIJKS_DIG).license.code == "unknown"
+    assert free.parse_rijks(RIJKS_OBJ, RIJKS_VI, {"access_point": []}) is None

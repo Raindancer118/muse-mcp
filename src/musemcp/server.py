@@ -24,7 +24,8 @@ from .store import Store
 mcp = MCPServer("muse", instructions=(
     "Image inspiration and license-checked free images. inspire = web + Pinterest image search (inspiration only, "
     "licenses unknown). free_images = public-domain/openly licensed images from Openverse, Wikimedia Commons, NASA, "
-    "Europeana and museum open-access APIs (Met, Art Institute of Chicago, Cleveland, Smithsonian), every hit "
+    "Europeana, Wellcome and museum open-access APIs (Met, Rijksmuseum, Art Institute of Chicago, Cleveland, "
+    "Smithsonian), every hit "
     "license-checked. Search tools return a numbered contact sheet image plus ids (w=web, p=Pinterest, f=free). "
     "Use view to look closer, palette for colours, free_alternatives to find a usable free image in the spirit of an "
     "inspiration hit, save to download with an ATTRIBUTION.md. Never publish w/p images: they are references only."))
@@ -173,8 +174,8 @@ async def free_images(query: str, limit: int = 24, license: LicensePolicy = "pd"
     APIs (met, aic, cleveland, smithsonian). license: "pd" = public domain/CC0 only (default, no attribution
     needed), "commercial" = also CC BY / BY-SA (attribution required), "open" = any Creative Commons incl. NC/ND.
     Unclear rights are always dropped. sources: subset of openverse, commons, met, aic, cleveland, nasa, europeana,
-    smithsonian (smithsonian only by default with SMITHSONIAN_API_KEY). Museum APIs index artworks and objects,
-    Openverse/Commons everything else."""
+    wellcome, rijksmuseum, smithsonian (smithsonian only by default with SMITHSONIAN_API_KEY). Museum APIs index
+    artworks and objects (rijksmuseum matches titles/artists only), Openverse/Commons everything else."""
     limit = _clamp(limit, 1, 60)
     try:
         hits, notes = await free.search_all(query, limit, license, sources)
